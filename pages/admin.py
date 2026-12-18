@@ -102,11 +102,27 @@ def admin_page():
                 return NHL_DIVISIONS
             return NCAA_CONFERENCES
 
+        def all_teams_for_sport(selected_sport):
+            """Search every team for the chosen sport, regardless of conference."""
+            return sorted({
+                team_name
+                for team_names in groups_for_sport(selected_sport).values()
+                for team_name in team_names
+            })
+
+        def any_group_label(selected_sport):
+            return "Any Conference" if selected_sport == "ncaa" else "Any Division"
+
+        def team_options(selected_sport, selected_group):
+            if selected_group == any_group_label(selected_sport):
+                return all_teams_for_sport(selected_sport)
+            return groups_for_sport(selected_sport).get(selected_group, [])
+
         def group_for_team(selected_sport, team_name):
             for group_name, team_names in groups_for_sport(selected_sport).items():
                 if team_name in team_names:
                     return group_name
-            return None
+            return any_group_label(selected_sport)
 
         def add_game_input(game_number, existing_game=None):
 
@@ -197,9 +213,10 @@ def admin_page():
                         nhl_date_label.set_visibility(is_nhl)
                         nhl_date.set_visibility(is_nhl)
 
-                        available_groups = list(
-                            groups_for_sport(sport.value).keys()
-                        )
+                        available_groups = [
+                            any_group_label(sport.value),
+                            *groups_for_sport(sport.value).keys(),
+                        ]
         
                         away_conference.set_options(
                             available_groups
@@ -209,25 +226,21 @@ def admin_page():
                             available_groups
                         )
         
-                        away_team.set_options([])
-                        home_team.set_options([])
-        
+                        # Default to global search so admins can type a team name
+                        # without knowing its conference or division.
+                        away_conference.set_value(any_group_label(sport.value))
+                        home_conference.set_value(any_group_label(sport.value))
+                        update_away_teams()
+                        update_home_teams()
+
                     def update_away_teams():
-
                         away_team.set_options(
-                            groups_for_sport(sport.value).get(
-                                away_conference.value,
-                                []
-                            )
+                            team_options(sport.value, away_conference.value)
                         )
-        
-                    def update_home_teams():
 
+                    def update_home_teams():
                         home_team.set_options(
-                            groups_for_sport(sport.value).get(
-                                home_conference.value,
-                                []
-                            )
+                            team_options(sport.value, home_conference.value)
                         )
         
                     sport.on(
@@ -280,12 +293,20 @@ def admin_page():
                         away_group = group_for_team(existing_sport, away_name)
                         home_group = group_for_team(existing_sport, home_name)
 
-                        away_conference.set_options(list(available_groups.keys()))
-                        home_conference.set_options(list(available_groups.keys()))
+                        available_group_names = [
+                            any_group_label(existing_sport),
+                            *available_groups.keys(),
+                        ]
+                        away_conference.set_options(available_group_names)
+                        home_conference.set_options(available_group_names)
                         away_conference.set_value(away_group)
                         home_conference.set_value(home_group)
-                        away_team.set_options(available_groups.get(away_group, [away_name] if away_name else []))
-                        home_team.set_options(available_groups.get(home_group, [home_name] if home_name else []))
+                        # Retain any previously saved team, even if its
+                        # conference membership or display name has changed.
+                        away_options = team_options(existing_sport, away_group)
+                        home_options = team_options(existing_sport, home_group)
+                        away_team.set_options(sorted(set(away_options + ([away_name] if away_name else []))))
+                        home_team.set_options(sorted(set(home_options + ([home_name] if home_name else []))))
                         away_team.set_value(away_name)
                         home_team.set_value(home_name)
 
