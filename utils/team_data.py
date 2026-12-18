@@ -147,7 +147,6 @@ NCAA_CONFERENCES = {
 
 "Mountain West": [
     "Air Force Falcons",
-    "Boise State Broncos",
     "Colorado State Rams",
     "Fresno State Bulldogs",
     "Hawaii Rainbow Warriors",
@@ -207,6 +206,7 @@ NCAA_CONFERENCES = {
 ],
 
 "Pac-12": [
+    "Boise State Broncos",
     "Oregon State Beavers",
     "Washington State Cougars"
 ],
