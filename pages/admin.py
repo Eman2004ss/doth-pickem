@@ -7,6 +7,8 @@ from utils.team_data import (
 )
 from nicegui import app, ui
 from services.admin_game_service import (
+    add_late_pick_as_admin,
+    game_closed_for_picks,
     remove_game_as_admin,
     update_game_tier_as_admin,
     update_game_details_as_admin,
@@ -16,8 +18,12 @@ from services.export_service import (
 )
 from services.week_service import (
     create_week,
-    get_all_weeks
+    get_all_weeks,
+    get_active_week,
 )
+
+from services.pick_service import get_game_picks
+from services.user_service import get_all_users
 
 from services.team_service import (
     create_team,
@@ -66,6 +72,83 @@ def admin_page():
         ).style(
             "color: white;"
         )
+
+        late_picks_container = ui.column().classes("w-full")
+
+        def load_late_picks():
+            late_picks_container.clear()
+            with late_picks_container:
+                current_week = get_active_week()
+                with ui.row().classes("w-full items-center"):
+                    ui.label(
+                        f"Add Late Picks — Week {current_week.week_number}"
+                        if current_week else "Add Late Picks"
+                    ).classes("text-h5").style("color:white;")
+                    ui.button("Refresh", icon="refresh", on_click=load_late_picks)
+                ui.label(
+                    "Select a player with no pick, then choose their team. "
+                    "Only closed games accept late picks."
+                ).style("color:#d1d5db;")
+                if not current_week:
+                    ui.label("No current week.").style("color:white;")
+                    return
+
+                games = get_games_by_week(current_week.id)
+                if not games:
+                    ui.label("No games in the current week.").style("color:white;")
+                    return
+                users = get_all_users()
+
+                def render_game(game):
+                    away = get_team_by_id(game.away_team_id)
+                    home = get_team_by_id(game.home_team_id)
+                    if not away or not home:
+                        return
+                    existing = {pick.user_id for pick in get_game_picks(game.id)}
+                    names = {user.id: user.username for user in users if user.id not in existing}
+                    closed = game_closed_for_picks(game)
+                    with ui.card().classes("w-full").style(
+                        "background-color:#151515;color:white;border:1px solid #333;border-radius:14px;"
+                    ):
+                        ui.label(
+                            f"Game {game.game_number}: {away.team_name} vs {home.team_name}"
+                        ).classes("text-h6").style("color:white;")
+                        ui.label(
+                            "Closed for normal picks" if closed else "Open for normal picks"
+                        ).style("color:#facc15;" if closed else "color:#22c55e;")
+                        with ui.row().classes("w-full items-center wrap"):
+                            player = ui.select(
+                                options=names, label="Select Player",
+                            ).props("dark").classes("w-full sm:w-56")
+                            team = ui.select(
+                                options={away.id: away.team_name, home.id: home.team_name},
+                                label="Select Team",
+                            ).props("dark").classes("w-full sm:w-64")
+
+                            def save_late_pick():
+                                if player.value is None or team.value is None:
+                                    ui.notify("Select a player and team first.", color="negative")
+                                    return
+                                success, message = add_late_pick_as_admin(
+                                    game.id, player.value, team.value,
+                                    app.storage.user.get("user_id"),
+                                )
+                                ui.notify(message, color="positive" if success else "negative")
+                                if success:
+                                    load_late_picks()
+
+                            button = ui.button("Add Pick", on_click=save_late_pick)
+                            if not closed or not names:
+                                player.disable()
+                                team.disable()
+                                button.disable()
+                        if not names:
+                            ui.label("Everyone already has a pick.").style("color:#d1d5db;")
+
+                for game in games:
+                    render_game(game)
+
+        ui.separator().style("background-color:#333333;")
 
         ui.label(
             "Create Weekly Matchups"
@@ -408,6 +491,7 @@ def admin_page():
 
         def load_weeks():
 
+            load_late_picks()
             weeks_container.clear()
 
             with weeks_container:

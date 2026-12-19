@@ -2,7 +2,7 @@
 from datetime import datetime
 
 from database.db import SessionLocal
-from database.models import Game, Pick, User, Leaderboard, WeeklyWinner, SystemLog
+from database.models import Game, Pick, User, Week, Leaderboard, WeeklyWinner, SystemLog
 from database.extra_models import TiebreakerPick, SpecialPick, SpecialBonus
 from utils.constants import (RIVALRY_WEEK_NUMBERS, RIVALRY_WEEK_WIN_BONUS,
     RIVALRY_WEEK_TIE_FIRST_BONUS, RIVALRY_WEEK_TIE_SECOND_BONUS, WEEKLY_WIN_BONUS)
@@ -216,5 +216,74 @@ def update_game_details_as_admin(
         db.rollback()
         print(f"admin game edit error: {error}")
         return False, "Unable to update game. No changes were saved."
+    finally:
+        db.close()
+
+
+def game_closed_for_picks(game):
+    """A game accepts late admin picks only after its normal entry window closes."""
+    return bool(
+        game.completed or game.locked
+        or (game.kickoff_time is not None and datetime.utcnow() >= game.kickoff_time)
+    )
+
+
+def add_late_pick_as_admin(game_id, user_id, selected_team_id, admin_user_id):
+    """Record a missing current-week pick, including scoring and an audit entry."""
+    from services.scoring_service import get_game_points
+
+    db = SessionLocal()
+    try:
+        admin = db.get(User, admin_user_id) if admin_user_id else None
+        if not admin or not admin.is_admin:
+            return False, "Only administrators can add late picks."
+
+        game = db.query(Game).filter(Game.id == game_id).with_for_update().first()
+        if not game:
+            return False, "This game no longer exists."
+        current_week = (
+            db.query(Week).join(Game, Game.week_id == Week.id)
+            .group_by(Week.id).order_by(Week.week_number.desc()).first()
+        )
+        if not current_week or game.week_id != current_week.id:
+            return False, "Late picks can only be added for the current week."
+        if not game_closed_for_picks(game):
+            return False, "This game is still open for normal picks."
+        if not user_id or not db.get(User, user_id):
+            return False, "Select a valid player."
+        if selected_team_id not in (game.away_team_id, game.home_team_id):
+            return False, "Select one of the two teams in this game."
+        if db.query(Pick).filter(Pick.user_id == user_id, Pick.game_id == game.id).first():
+            return False, "This player already has a pick for this game."
+
+        correct = None
+        points = 0
+        if game.completed:
+            correct = game.winner_team_id is not None and selected_team_id == game.winner_team_id
+            if correct:
+                points = get_game_points(game.tier, current_week.week_number)
+        db.add(Pick(
+            user_id=user_id,
+            game_id=game.id,
+            selected_team_id=selected_team_id,
+            locked=True,
+            is_correct=correct,
+            points_awarded=points,
+        ))
+        db.flush()
+        _recalculate_week_and_standings(db, current_week.id, current_week.week_number)
+        db.add(SystemLog(
+            log_type="admin_late_pick",
+            message=(
+                f"Admin {admin.id} added a late pick for user {user_id}, "
+                f"game {game.id}, week {current_week.week_number}, team {selected_team_id}."
+            ),
+        ))
+        db.commit()
+        return True, "Late pick saved. Points and standings updated."
+    except Exception as error:
+        db.rollback()
+        print(f"admin late pick error: {error}")
+        return False, "Unable to save late pick. No changes were saved."
     finally:
         db.close()
